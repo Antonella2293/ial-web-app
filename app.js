@@ -55,30 +55,61 @@ function getWeatherIcon(code) {
     return weatherIcons[code] || 'fa-question';
 }
 
+
+// Simple client-side rate-limit and debounce (prevent rapid repeated clicks)
+let lastSearch = 0;
+const MIN_SEARCH_INTERVAL = 3000; // ms
+
 searchBtn.addEventListener("click", async () => {
-    const city = cityField.value.trim();
-    if (!city) {
-        errorMessage.textContent = "Per favore, inserisci una città.";
+    const now = Date.now();
+    if(now - lastSearch < MIN_SEARCH_INTERVAL ) {
+        errorMessage.textContent = "Attendi alcuni secondi prima di effettuare una nuova ricerca.";
         return;
+    }
+    lastSearch = now;
+
+    const rawCity = cityField.value || "";
+    const city = rawCity.trim();
+
+     // Basic input validation: only letters, spaces, hyphen and apostrophe, max 50 chars
+    const cityRegex = /^[\p{L}\s\-']{1,50}$/u;
+    if (!cityRegex.test(city)) {
+    errorMessage.textContent = "Nome città non valido. Usa solo lettere e spazi (max 50).";
+    return;
     }
 
     showLoading();
 
     try {
-        const response = await fetch(`https://geocode.xyz/${city}?json=1`);
+        // Encode user input for use in URL
+        const geoUrl = `https://geocode.xyz/${encodeURIComponent(city)}?json=1`;
+        const response = await fetch(geoUrl);
+
+        if (!response.ok) {
+            throw new Error(`Geocode service error: ${response.status}`);
+        }
+
         const data = await response.json();
-        if (data.error) {
-            errorMessage.textContent = "Città non trovata.";
+
+        // Validate coordinates returned by external API
+        const latt = data && data.latt;
+        const longt = data && data.longt;
+
+        if(!latt || !longt || isNaN(Number(latt)) || isNaN(Number(longt))) {
+            errorMessage.textContent = "Coordinate non valide restituite dal servizio.";
             hideLoading();
             return;
         }
 
-        const { latt, longt } = data;
-        const weatherResponse = await fetch(apiUrl.replace("{lat}", latt).replace("{lon}", longt));
+        const weatherResponse = await fetch(apiUrl.replace("{lat}", encodeURIComponent(latt)).replace("{lon}", encodeURIComponent(longt)));
+        if (!weatherResponse.ok) {
+            throw new Error(`Weather service error: ${weatherResponse.status}`);
+        }
+
         const weatherData = await weatherResponse.json();
 
-        if (!weatherData || !weatherData.current_weather) {
-            errorMessage.textContent = "Impossibile ottenere i dati meteo.";
+        if(!weatherData || !weatherData.current_weather) {
+            errorMessage.textContent = "Impossibile ottenere i dati meteo";
             hideLoading();
             return;
         }
@@ -89,14 +120,22 @@ searchBtn.addEventListener("click", async () => {
         const weatherCode = weatherData.current_weather.weathercode;
         const iconClass = getWeatherIcon(weatherCode);
 
-        cityName.textContent = `${city}`;
-        weatherIcon.className = `weather-icon fas ${iconClass}`; // Set the icon
+         // Safely set text content (prevents XSS) and use classList for icon classes
+        cityName.textContent = city;
+
+         // reset base classes and add icon class safely
+        weatherIcon.className = "weather-icon fas"; // reset to known safe base
+        if (typeof iconClass === 'string' && /^[a-zA-Z0-9\-]+$/.test(iconClass)) {
+            weatherIcon.classList.add(iconClass);
+    }
+
         temperature.textContent = `Temperatura: ${weatherData.current_weather.temperature}°C`;
         condition.textContent = `Condizione: ${weatherData.current_weather.weathercode}`;
         windSpeed.textContent = `Velocità del vento: ${weatherData.current_weather.windspeed} km/h`;
         errorMessage.textContent = "";
     } catch (error) {
         hideLoading();
+        console.error(error);
         errorMessage.textContent = "Si è verificato un errore. Riprova più tardi.";
     }
 });
